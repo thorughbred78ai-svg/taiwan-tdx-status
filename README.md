@@ -1,3 +1,19 @@
+# Taiwan TDX Status — Is the transport API actually up?
+
+> **Pain point:** Apps break silently when TDX degrades. This monitors availability, latency, quota and data freshness for Taiwan's transport data platform.
+
+[English](#english) | [繁體中文](#zh-tw)
+
+**One-line install:** `git clone https://github.com/thorughbred78ai-svg/taiwan-tdx-status && cd taiwan-tdx-status && cargo run --release → http://127.0.0.1:8927`
+
+![screenshot](docs/screenshot.png)
+
+**Ecosystem:** [Taiwan GIS AI](https://github.com/thorughbred78ai-svg/taiwan-gis-ai) · [Gov Data MCP](https://github.com/thorughbred78ai-svg/taiwan-gov-data-mcp) · [Showcase](https://thorughbred78ai-svg.github.io/)
+
+---
+
+<a id="zh-tw"></a>
+
 # 台灣 TDX API 狀態監控平台 / Taiwan TDX API Status Monitor
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
