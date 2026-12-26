@@ -1,0 +1,8 @@
+[Unit]
+Description=Taiwan TDX API Status Monitor socket
+
+[Socket]
+ListenStream=127.0.0.1:8927
+
+[Install]
+WantedBy=sockets.target

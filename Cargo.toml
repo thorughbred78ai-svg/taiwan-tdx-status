@@ -1,0 +1,24 @@
+[package]
+name = "taiwan-tdx-status"
+version = "1.0.0"
+edition = "2021"
+description = "台灣 TDX API 狀態監控平台 / Taiwan TDX API status monitor: availability, latency, quota usage and data freshness for MOTC TDX endpoints (user-supplied key, never stored in repo)"
+license = "MIT"
+
+[features]
+default = ["mimalloc"]
+mimalloc = ["dep:mimalloc"]
+
+[dependencies]
+mimalloc = { version = "3", optional = true, default-features = false }
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

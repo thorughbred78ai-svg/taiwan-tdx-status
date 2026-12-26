@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>台灣 TDX API 狀態監控 / Taiwan TDX API Status Monitor</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--text:#e2e8f0;--muted:#94a3b8;--accent:#38bdf8;--ok:#22c55e;--slow:#eab308;--bad:#ef4444;--unknown:#64748b}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--text)}
+header{padding:20px;max-width:1100px;margin:auto}
+h1{font-size:22px;margin:0 0 6px}.sub{color:var(--muted);font-size:14px}
+main{max-width:1100px;margin:auto;padding:0 20px 40px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+button{background:var(--accent);color:#082f49;border:0;border-radius:8px;padding:8px 16px;font-weight:700;cursor:pointer}
+button.ghost{background:var(--card);color:var(--text);border:1px solid #334155}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:14px 0}
+.card{background:var(--card);border-radius:12px;padding:16px}
+.card .v{font-size:28px;font-weight:800}.card .k{color:var(--muted);font-size:13px}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:12px;overflow:hidden;font-size:14px}
+th,td{padding:10px;text-align:left;border-bottom:1px solid #334155}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700;color:#0f172a}
+.ok{background:var(--ok)}.slow,.very_slow,.recent,.warning{background:var(--slow)}
+.auth_error,.rate_limited,.upstream_error,.error,.stale,.very_stale,.exceeded{background:var(--bad);color:#fff}
+.unknown{background:var(--unknown);color:#fff}.fresh{background:var(--ok)}
+.note{color:var(--muted);font-size:13px;line-height:1.7;margin-top:16px}
+a{color:var(--accent)}progress{width:100%;height:18px}
+</style>
+</head>
+<body>
+<header>
+<h1 id="t-title">台灣 TDX API 狀態監控</h1>
+<div class="sub" id="t-sub">是我壞了，還是 TDX 壞了？多 endpoint 可用率／延遲／配額／資料新鮮度</div>
+<div class="bar">
+<button id="btn-probe">立即探測</button>
+<button class="ghost" id="btn-lang">English</button>
+<a href="/api/export.csv"><button class="ghost" id="btn-csv">匯出 CSV</button></a>
+</div>
+<div class="sub" id="meta"></div>
+</header>
+<main>
+<section class="cards">
+<div class="card"><div class="v" id="c-ok">-</div><div class="k" id="k-ok">正常 endpoint</div></div>
+<div class="card"><div class="v" id="c-lat">-</div><div class="k" id="k-lat">平均延遲 ms</div></div>
+<div class="card"><div class="v" id="c-avail">-</div><div class="k" id="k-avail">本機樣本可用率</div></div>
+<div class="card"><div class="v" id="c-quota">-</div><div class="k" id="k-quota">今日本機呼叫</div></div>
+</section>
+<div class="card" style="margin-bottom:14px">
+<div class="k" id="k-quota-bar">配額用量（使用者自訂每日上限）</div>
+<progress id="quota-bar" max="100" value="0"></progress>
+<div class="sub" id="quota-note"></div>
+</div>
+<table>
+<thead><tr>
+<th id="h-ep">Endpoint</th><th id="h-status">狀態</th><th id="h-lat">延遲</th>
+<th id="h-fresh">資料新鮮度</th><th id="h-time">資料時間</th><th id="h-err">錯誤</th>
+</tr></thead>
+<tbody id="rows"></tbody>
+</table>
+<div class="card" style="margin-top:14px">
+<div class="k" id="k-trend">歷史趨勢（最近探測延遲 ms）</div>
+<svg id="trend" width="100%" height="90" preserveAspectRatio="none" viewBox="0 0 600 90"></svg>
+</div>
+<p class="note" id="disclaimer"></p>
+</main>
+<script>
+const I18N={
+zh:{title:"台灣 TDX API 狀態監控",sub:"是我壞了，還是 TDX 壞了？多 endpoint 可用率／延遲／配額／資料新鮮度",probe:"立即探測",csv:"匯出 CSV",ok:"正常 endpoint",lat:"平均延遲 ms",avail:"本機樣本可用率",quota:"今日本機呼叫",quotaBar:"配額用量（使用者自訂每日上限）",ep:"Endpoint",status:"狀態",fresh:"資料新鮮度",time:"資料時間",err:"錯誤",trend:"歷史趨勢（最近探測延遲 ms）",nokey:"未設定 TDX 金鑰：無法判讀（不代表 TDX 正常或異常）。請以環境變數 TDX_CLIENT_ID/TDX_CLIENT_SECRET 設定。",probed:"探測時間",grades:{ok:"正常",slow:"偏慢",very_slow:"很慢",auth_error:"金鑰錯誤",rate_limited:"配額限制",upstream_error:"TDX 錯誤",error:"錯誤",unknown:"無法判讀"},freshness:{fresh:"新鮮",recent:"近期",stale:"陳舊",very_stale:"很陳舊",unknown:"無法判讀"}},
+en:{title:"Taiwan TDX API Status Monitor",sub:"Is it me, or is TDX down? Availability / latency / quota / data freshness across endpoints",probe:"Probe now",csv:"Export CSV",ok:"Healthy endpoints",lat:"Avg latency ms",avail:"Local-sample availability",quota:"Local calls today",quotaBar:"Quota usage (user-set daily limit)",ep:"Endpoint",status:"Status",fresh:"Data freshness",time:"Data time",err:"Error",trend:"History trend (recent probe latency ms)",nokey:"No TDX key configured: cannot judge (does not mean TDX is up or down). Set TDX_CLIENT_ID/TDX_CLIENT_SECRET env vars.",probed:"Probed at",grades:{ok:"OK",slow:"Slow",very_slow:"Very slow",auth_error:"Auth error",rate_limited:"Rate limited",upstream_error:"TDX error",error:"Error",unknown:"Unknown"},freshness:{fresh:"Fresh",recent:"Recent",stale:"Stale",very_stale:"Very stale",unknown:"Unknown"}}
+};
+let lang=localStorage.getItem("tdx-status-lang")||"zh";
+function t(){return I18N[lang]}
+function applyLang(){
+ document.documentElement.lang=lang==="zh"?"zh-TW":"en";
+ const d=t();
+ document.getElementById("t-title").textContent=d.title;
+ document.getElementById("t-sub").textContent=d.sub;
+ document.getElementById("btn-probe").textContent=d.probe;
+ document.getElementById("btn-csv").textContent=d.csv;
+ document.getElementById("btn-lang").textContent=lang==="zh"?"English":"繁體中文";
+ document.getElementById("k-ok").textContent=d.ok;
+ document.getElementById("k-lat").textContent=d.lat;
+ document.getElementById("k-avail").textContent=d.avail;
+ document.getElementById("k-quota").textContent=d.quota;
+ document.getElementById("k-quota-bar").textContent=d.quotaBar;
+ document.getElementById("h-ep").textContent=d.ep;
+ document.getElementById("h-status").textContent=d.status;
+ document.getElementById("h-lat").textContent=d.lat;
+ document.getElementById("h-fresh").textContent=d.fresh;
+ document.getElementById("h-time").textContent=d.time;
+ document.getElementById("h-err").textContent=d.err;
+ document.getElementById("k-trend").textContent=d.trend;
+}
+async function load(probe){
+ const d=t();
+ const res=await fetch(probe?"/api/probe":"/api/status",{method:probe?"POST":"GET"});
+ const j=await res.json();
+ const s=j.summary;
+ document.getElementById("c-ok").textContent=s.endpoints_ok+" / "+s.endpoints_total;
+ document.getElementById("c-lat").textContent=s.avg_latency_ms??"-";
+ document.getElementById("c-avail").textContent=s.history_availability_pct==null?"-":s.history_availability_pct.toFixed(1)+"%";
+ document.getElementById("meta").textContent=(j.has_key===false?d.nokey+" ":"")+(j.probed_at?d.probed+": "+new Date(j.probed_at*1000).toLocaleString():"");
+ document.getElementById("rows").innerHTML=j.endpoints.map(p=>
+  "<tr><td>"+(lang==="zh"?p.name_zh:p.name_en)+"<br><small>"+p.path+"</small></td>"+
+  "<td><span class='badge "+p.grade+"'>"+(d.grades[p.grade]||p.grade)+"</span> "+(p.status??"")+"</td>"+
+  "<td>"+(p.latency_ms==null?"-":p.latency_ms+" ms")+"</td>"+
+  "<td><span class='badge "+p.freshness+"'>"+(d.freshness[p.freshness]||p.freshness)+"</span></td>"+
+  "<td>"+(p.data_time??"-")+"</td><td>"+(p.error??"")+"</td></tr>").join("");
+ document.getElementById("disclaimer").textContent=(lang==="zh"?j.disclaimer_zh:j.disclaimer_en)+" ";
+ const a=document.createElement("a");a.href=j.official_monitor;a.textContent="TDX";a.target="_blank";
+ document.getElementById("disclaimer").appendChild(a);
+ const q=await (await fetch("/api/quota")).json();
+ document.getElementById("c-quota").textContent=q.calls_today;
+ document.getElementById("quota-bar").value=q.usage_pct_of_user_limit??0;
+ document.getElementById("quota-note").textContent=(lang==="zh"?q.note_zh:q.note_en)+
+   " ("+q.calls_today+" / "+(q.daily_limit_user_set||"-")+", "+q.alert+")";
+ const h=await (await fetch("/api/history")).json();
+ const pts=h.history.filter(p=>p.latency_ms!=null).slice(-120);
+ if(pts.length>1){
+  const max=Math.max(...pts.map(p=>p.latency_ms),100);
+  const line=pts.map((p,i)=>((i/(pts.length-1))*600).toFixed(1)+","+(88-(p.latency_ms/max)*84).toFixed(1)).join(" ");
+  document.getElementById("trend").innerHTML="<polyline fill='none' stroke='#38bdf8' stroke-width='2' points='"+line+"'/>";
+ }
+}
+document.getElementById("btn-probe").onclick=()=>load(true);
+document.getElementById("btn-lang").onclick=()=>{lang=lang==="zh"?"en":"zh";localStorage.setItem("tdx-status-lang",lang);applyLang();load(false)};
+applyLang();load(false);
+</script>
+</body>
+</html>

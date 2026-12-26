@@ -1,0 +1,73 @@
+# 台灣 TDX API 狀態監控平台 / Taiwan TDX API Status Monitor
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-axum-orange.svg)](https://www.rust-lang.org/)
+[![Creator](https://img.shields.io/badge/Creator-HHHuang-blue.svg)](https://github.com/thorughbred78ai-svg)
+
+[繁體中文](#繁體中文) | [English](#english)
+
+![screenshot](docs/screenshot.png)
+
+## 繁體中文
+
+是我壞了，還是 TDX 壞了？本平台探測交通部 TDX 多個 endpoint 的可用率、延遲、
+狀態分級、本機配額用量與資料新鮮度，協助開發者快速定位問題。
+
+### 功能
+- 多 endpoint 探測（公車路線/ETA、自行車站點/即時、停車即時、充電樁即時、台鐵、桃園捷運），`$top=1` 最小流量
+- 狀態分級：正常／偏慢／很慢／金鑰錯誤／配額限制／TDX 錯誤／無法判讀（無法判讀不標正常）
+- 歷史趨勢與本機樣本可用率（非官方 SLA）、CSV 匯出
+- 配額用量監控：本機呼叫計數、每分鐘頻率、使用者自訂每日上限警示
+- 資料新鮮度檢查：依資料 UpdateTime 判讀新鮮／陳舊／無法判讀
+- 異常 Telegram 推播範例（`telegram/`）、AI Agent SKILL/API/MCP 說明
+
+### 快速開始
+```bash
+# 金鑰只放本機環境變數，勿入 repo、勿經聊天
+export TDX_CLIENT_ID=你的ClientID
+export TDX_CLIENT_SECRET=你的ClientSecret
+export TDX_DAILY_LIMIT=0   # 依訂閱方案自訂每日上限，0=不判讀
+cargo run --release        # http://127.0.0.1:8927
+```
+或下載 Release binary 後以相同環境變數執行。systemd socket activation 範例見 `systemd/`。
+
+### 誠實邊界
+- 非官方工具，正式狀態以 [TDX 官方監控](https://tdx.transportdata.tw/api-service/monitorUptimerobot) 為準
+- 可用率為本機探測樣本，非 TDX 官方 SLA；無金鑰/探測失敗一律「無法判讀」
+- 配額為本機計數，非官方剩餘配額；金鑰不儲存、不記錄、不外傳至 TDX 以外
+- 本機 127.0.0.1 無登入，勿直接公開至網際網路
+
+Creator: HHHuang。相關專案見 [台灣水資源開放系列](https://github.com/thorughbred78ai-svg/taiwan-water-open-series)。
+
+## English
+
+Is it me, or is TDX down? This platform probes multiple MOTC TDX endpoints for
+availability, latency, status grading, local quota usage and data freshness.
+
+### Features
+- Multi-endpoint probes (bus routes/ETA, bike stations/availability, parking,
+  EV connectors, TRA, Taoyuan Metro) with minimal `$top=1` traffic
+- Status grading: OK / slow / very slow / auth error / rate limited / TDX error /
+  unknown (unknown is never shown as OK)
+- History trend, local-sample availability (not an official SLA), CSV export
+- Quota monitoring: local call counts, per-minute rate, user-set daily limit alerts
+- Data freshness from upstream UpdateTime: fresh / stale / unknown
+- Telegram anomaly-push example (`telegram/`), AI Agent SKILL/API/MCP docs
+
+### Quick start
+```bash
+export TDX_CLIENT_ID=your-client-id
+export TDX_CLIENT_SECRET=your-client-secret
+export TDX_DAILY_LIMIT=0   # set per your subscription plan; 0 = no judgement
+cargo run --release        # http://127.0.0.1:8927
+```
+
+### Honest limits
+- Unofficial tool; [official TDX monitoring](https://tdx.transportdata.tw/api-service/monitorUptimerobot) prevails
+- Availability is from local probe samples, not an official SLA; no key or a
+  failed probe is always "unknown", never OK
+- Quota figures are local counts, not official remaining quota; keys are never
+  stored, logged, or sent anywhere except TDX
+- Binds 127.0.0.1 with no login; do not expose directly to the internet
+
+Creator: HHHuang. See also the [Taiwan Water Open Series](https://github.com/thorughbred78ai-svg/taiwan-water-open-series).
