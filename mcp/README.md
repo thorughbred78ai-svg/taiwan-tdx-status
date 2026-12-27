@@ -9,6 +9,8 @@
 | `tdx_probe` | `POST /api/probe`（需使用者確認，會消耗配額） |
 | `tdx_quota` | `GET /api/quota` |
 | `tdx_history` | `GET /api/history` |
+| `tdx_timeseries` | `GET /api/timeseries` + `/api/timeseries/{series}`（本機樣本歷線，非官方 SLA） |
+| `tdx_indicators` | `GET /api/indicators`（指標儀表板） |
 
 This project has **no built-in MCP server**; use SKILL.md + REST, or wrap the
 endpoints above with a generic HTTP-to-MCP wrapper (example not shipped/tested).

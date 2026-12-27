@@ -17,6 +17,8 @@ cargo run --release  # http://127.0.0.1:8927
 - `GET /api/status` cached probe summary + endpoints
 - `POST /api/probe` force a fresh probe (counts toward local quota)
 - `GET /api/history`, `GET /api/quota`, `GET /api/endpoints`, `GET /api/export.csv`
+- `GET /api/timeseries` series catalog (27 local-sample series); `GET /api/timeseries/{series}` or `.csv` (from/to/limit)
+- `GET /api/indicators` per-endpoint availability, latency avg/p50/p95 grade, freshness, local quota counts (not official SLA/remaining quota)
 
 ```bash
 curl -s http://127.0.0.1:8927/api/status

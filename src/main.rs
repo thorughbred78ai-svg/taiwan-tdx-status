@@ -27,7 +27,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use axum::{
-    extract::State,
+    extract::{Path, Query, State},
     http::{header, StatusCode},
     response::{Html, IntoResponse, Json, Response},
     routing::{get, post},
@@ -43,7 +43,7 @@ const INDEX: &str = include_str!("index.html");
 const TDX_BASE: &str = "https://tdx.transportdata.tw/api/basic";
 const TDX_TOKEN_URL: &str =
     "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token";
-const APP_UA: &str = "taiwan-tdx-status/1.0 (open source; contact via GitHub)";
+const APP_UA: &str = "taiwan-tdx-status/1.1 (open source; contact via GitHub)";
 const CACHE_TTL_SECS: u64 = 60;
 const HISTORY_CAP: usize = 500;
 
@@ -499,6 +499,226 @@ async fn api_export_csv(State(state): State<Arc<AppState>>) -> Response {
     ([(header::CONTENT_TYPE, "text/csv; charset=utf-8")], out).into_response()
 }
 
+
+// ---------- time series + indicators (v1.1.0) ----------
+// Built only from locally stored probe samples (data/history.json, cap 500).
+// Availability is a local-sample statistic, never an official TDX SLA;
+// quota figures are local counts, never official remaining quota.
+
+fn percentile(sorted: &[u64], pct: f64) -> Option<u64> {
+    if sorted.is_empty() { return None; }
+    let rank = (pct / 100.0 * sorted.len() as f64).ceil() as usize;
+    Some(sorted[rank.saturating_sub(1).min(sorted.len() - 1)])
+}
+
+fn latency_stats(mut lat: Vec<u64>) -> Value {
+    lat.sort_unstable();
+    let avg = if lat.is_empty() { None } else { Some(lat.iter().sum::<u64>() / lat.len() as u64) };
+    json!({
+        "samples": lat.len(),
+        "avg_ms": avg,
+        "p50_ms": percentile(&lat, 50.0),
+        "p95_ms": percentile(&lat, 95.0),
+        "max_ms": lat.last(),
+        "grade": match avg { None => "unknown", Some(a) if a <= 1000 => "ok",
+            Some(a) if a <= 3000 => "slow", Some(_) => "very_slow" },
+    })
+}
+
+fn sample_period(history: &[Probe]) -> Value {
+    let rounds: std::collections::BTreeSet<i64> = history.iter().map(|p| p.probed_at).collect();
+    json!({
+        "from_epoch": history.iter().map(|p| p.probed_at).min(),
+        "to_epoch": history.iter().map(|p| p.probed_at).max(),
+        "samples": history.len(),
+        "probe_rounds": rounds.len(),
+        "history_cap": HISTORY_CAP,
+        "note_zh": "歷線與指標僅來自本機探測樣本（上限 500 筆），樣本期間如上；可用率非 TDX 官方 SLA，配額為本機計數非官方剩餘配額。無樣本即無法判讀，不假造歷史。",
+        "note_en": "Series and indicators come only from local probe samples (cap 500) over the period above; availability is not an official TDX SLA and quota is a local count, not official remaining quota. No samples means cannot judge; history is never fabricated.",
+    })
+}
+
+/// All series ids: overall per-round + per-endpoint.
+fn series_catalog() -> Vec<Value> {
+    let mut out = vec![
+        json!({"id":"availability_pct","name_zh":"每輪可用率（%）","name_en":"Availability per probe round (%)","unit":"%"}),
+        json!({"id":"avg_latency_ms","name_zh":"每輪平均延遲","name_en":"Avg latency per probe round","unit":"ms"}),
+        json!({"id":"fresh_endpoints","name_zh":"每輪資料新鮮 endpoint 數","name_en":"Endpoints with fresh data per round","unit":"count"}),
+    ];
+    for (id, zh, en, _) in ENDPOINTS {
+        out.push(json!({"id":format!("latency_ms.{id}"),"name_zh":format!("延遲 {zh}"),"name_en":format!("Latency {en}"),"unit":"ms"}));
+        out.push(json!({"id":format!("ok.{id}"),"name_zh":format!("可用 {zh}（1/0）"),"name_en":format!("Available {en} (1/0)"),"unit":"1/0"}));
+        out.push(json!({"id":format!("data_age_secs.{id}"),"name_zh":format!("資料年齡 {zh}"),"name_en":format!("Data age {en}"),"unit":"s"}));
+    }
+    out
+}
+
+/// Points (epoch, value) for one series; None value = cannot judge that sample.
+fn series_points(history: &[Probe], series: &str) -> Option<Vec<(i64, Option<f64>)>> {
+    let mut sorted: Vec<&Probe> = history.iter().collect();
+    sorted.sort_by_key(|p| p.probed_at);
+    if let Some((metric, ep)) = series.split_once('.') {
+        if !ENDPOINTS.iter().any(|e| e.0 == ep) { return None; }
+        let pts = sorted.iter().filter(|p| p.id == ep).map(|p| {
+            let v = match metric {
+                "latency_ms" => p.latency_ms.map(|x| x as f64),
+                "ok" => p.status.map(|st| if (200..300).contains(&st) { 1.0 } else { 0.0 }),
+                "data_age_secs" => p.data_age_secs.map(|x| x as f64),
+                _ => return None,
+            };
+            Some((p.probed_at, v))
+        }).collect::<Option<Vec<_>>>()?;
+        return Some(pts);
+    }
+    // overall per-round series
+    let mut rounds: Vec<(i64, Vec<&Probe>)> = Vec::new();
+    for p in sorted {
+        match rounds.last_mut() {
+            Some((t, v)) if *t == p.probed_at => v.push(p),
+            _ => rounds.push((p.probed_at, vec![p])),
+        }
+    }
+    let pts = rounds.iter().map(|(t, ps)| {
+        let v = match series {
+            "availability_pct" => {
+                let judged: Vec<&&Probe> = ps.iter().filter(|p| p.status.is_some()).collect();
+                if judged.is_empty() { None } else {
+                    let ok = judged.iter().filter(|p| matches!(p.status, Some(200..=299))).count();
+                    Some(ok as f64 * 100.0 / judged.len() as f64)
+                }
+            }
+            "avg_latency_ms" => {
+                let lat: Vec<u64> = ps.iter().filter_map(|p| p.latency_ms).collect();
+                if lat.is_empty() { None } else { Some(lat.iter().sum::<u64>() as f64 / lat.len() as f64) }
+            }
+            "fresh_endpoints" => Some(ps.iter().filter(|p| p.freshness == "fresh").count() as f64),
+            _ => return None,
+        };
+        Some((*t, v))
+    }).collect::<Option<Vec<_>>>()?;
+    Some(pts)
+}
+
+#[derive(Deserialize, Default)]
+struct TsQuery { from: Option<i64>, to: Option<i64>, limit: Option<usize> }
+
+async fn api_timeseries_catalog(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let history = state.history.lock().unwrap().clone();
+    Json(json!({
+        "series": series_catalog(),
+        "sample_period": sample_period(&history),
+        "usage": "GET /api/timeseries/{series_id} or /api/timeseries/{series_id}.csv ; query: from,to (epoch secs), limit",
+    }))
+}
+
+async fn api_timeseries_one(State(state): State<Arc<AppState>>, Path(raw): Path<String>,
+    Query(q): Query<TsQuery>) -> Response {
+    let (series, csv) = match raw.strip_suffix(".csv") {
+        Some(s) => (s.to_string(), true),
+        None => (raw.clone(), false),
+    };
+    let history = state.history.lock().unwrap().clone();
+    let pts = match series_points(&history, &series) {
+        Some(p) => p,
+        None => return (StatusCode::NOT_FOUND,
+            Json(json!({"error":"unknown_series","series":series,
+                "hint":"GET /api/timeseries lists valid series ids"}))).into_response(),
+    };
+    let mut pts: Vec<(i64, Option<f64>)> = pts.into_iter()
+        .filter(|(t, _)| q.from.map(|f| *t >= f).unwrap_or(true) && q.to.map(|f| *t <= f).unwrap_or(true))
+        .collect();
+    if let Some(limit) = q.limit {
+        if pts.len() > limit { pts.drain(..pts.len() - limit); }
+    }
+    if csv {
+        let mut out = String::from("epoch,value\n");
+        for (t, v) in &pts {
+            out.push_str(&format!("{},{}\n", t, v.map(|x| x.to_string()).unwrap_or_default()));
+        }
+        return ([(header::CONTENT_TYPE, "text/csv; charset=utf-8")], out).into_response();
+    }
+    let meta = series_catalog().into_iter().find(|m| m["id"] == series);
+    Json(json!({
+        "series": series,
+        "name_zh": meta.as_ref().map(|m| m["name_zh"].clone()),
+        "name_en": meta.as_ref().map(|m| m["name_en"].clone()),
+        "unit": meta.as_ref().map(|m| m["unit"].clone()),
+        "points": pts.iter().map(|(t, v)| json!({"t": t, "v": v})).collect::<Vec<_>>(),
+        "sample_period": sample_period(&history),
+    })).into_response()
+}
+
+async fn api_indicators(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let now = now_epoch();
+    let history = state.history.lock().unwrap().clone();
+    // latest probe per endpoint = max probed_at sample for that id
+    let mut endpoints = Vec::new();
+    let mut latest_grades: HashMap<String, usize> = HashMap::new();
+    let mut latest_fresh: HashMap<String, usize> = HashMap::new();
+    for (id, zh, en, _) in ENDPOINTS {
+        let samples: Vec<&Probe> = history.iter().filter(|p| p.id == *id).collect();
+        let judged: Vec<&&Probe> = samples.iter().filter(|p| p.status.is_some()).collect();
+        let ok = judged.iter().filter(|p| matches!(p.status, Some(200..=299))).count();
+        let availability = if judged.is_empty() { None }
+            else { Some(ok as f64 * 100.0 / judged.len() as f64) };
+        let latest = samples.iter().max_by_key(|p| p.probed_at);
+        if let Some(l) = latest {
+            *latest_grades.entry(l.grade.clone()).or_insert(0) += 1;
+            *latest_fresh.entry(l.freshness.clone()).or_insert(0) += 1;
+        }
+        endpoints.push(json!({
+            "id": id, "name_zh": zh, "name_en": en,
+            "samples": samples.len(),
+            "availability_pct": availability,
+            "latency": latency_stats(samples.iter().filter_map(|p| p.latency_ms).collect()),
+            "latest": latest.map(|l| json!({
+                "probed_at": l.probed_at, "status": l.status, "grade": l.grade,
+                "latency_ms": l.latency_ms, "freshness": l.freshness,
+                "data_time": l.data_time, "data_age_secs": l.data_age_secs,
+                "error": l.error,
+            })),
+        }));
+    }
+    let judged_all: Vec<&Probe> = history.iter().filter(|p| p.status.is_some()).collect();
+    let ok_all = judged_all.iter().filter(|p| matches!(p.status, Some(200..=299))).count();
+    let quota = {
+        let mut q = state.quota.lock().unwrap();
+        q.roll_day(&today_taipei(now));
+        let daily_limit: u64 = std::env::var("TDX_DAILY_LIMIT").ok()
+            .and_then(|s| s.parse().ok()).unwrap_or(0);
+        let pct = if daily_limit == 0 { None }
+            else { Some(q.calls_today as f64 * 100.0 / daily_limit as f64) };
+        json!({
+            "day": q.day, "calls_today": q.calls_today,
+            "token_calls_today": q.token_calls_today,
+            "calls_last_minute": q.calls_last_minute(now),
+            "calls_by_endpoint": q.calls_by_endpoint,
+            "daily_limit_user_set": daily_limit,
+            "usage_pct_of_user_limit": pct,
+            "alert": match pct { None => "unknown", Some(p) if p >= 100.0 => "exceeded",
+                Some(p) if p >= 80.0 => "warning", Some(_) => "ok" },
+            "note_zh": "本機呼叫計數，非 TDX 官方剩餘配額",
+            "note_en": "Local call counts, not official remaining TDX quota",
+        })
+    };
+    Json(json!({
+        "generated_at": now,
+        "sample_period": sample_period(&history),
+        "overall": {
+            "endpoints_total": ENDPOINTS.len(),
+            "availability_pct": if judged_all.is_empty() { None }
+                else { Some(ok_all as f64 * 100.0 / judged_all.len() as f64) },
+            "latency": latency_stats(history.iter().filter_map(|p| p.latency_ms).collect()),
+            "latest_grade_counts": latest_grades,
+            "latest_freshness_counts": latest_fresh,
+        },
+        "endpoints": endpoints,
+        "quota": quota,
+        "disclaimer_zh": "非官方工具；可用率為本機樣本非官方 SLA，配額為本機計數非官方剩餘，無法判讀不代表正常",
+        "disclaimer_en": "Unofficial tool; availability is a local sample, not an official SLA; quota is a local count, not official remaining quota; unknown never means ok",
+    }))
+}
+
 async fn healthz() -> Json<Value> {
     Json(json!({ "status": "ok", "service": "taiwan-tdx-status", "version": env!("CARGO_PKG_VERSION") }))
 }
@@ -526,6 +746,9 @@ async fn main() {
         .route("/api/quota", get(api_quota))
         .route("/api/endpoints", get(api_endpoints))
         .route("/api/export.csv", get(api_export_csv))
+        .route("/api/timeseries", get(api_timeseries_catalog))
+        .route("/api/timeseries/{series}", get(api_timeseries_one))
+        .route("/api/indicators", get(api_indicators))
         .layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| {
             let st = activity_state.clone();
             async move {
@@ -644,5 +867,43 @@ mod tests {
         assert_eq!(extract_data_time(&v).as_deref(), Some("2026-12-26T13:19:02+08:00"));
         let v2 = json!([{"StationID": "1"}]);
         assert!(extract_data_time(&v2).is_none());
+    }
+    fn probe(id: &str, t: i64, status: Option<u16>, lat: Option<u64>) -> Probe {
+        Probe { id: id.into(), name_zh: id.into(), name_en: id.into(), path: "/x".into(),
+            status, latency_ms: lat, grade: grade(status, lat).into(), items: None,
+            data_time: None, data_age_secs: Some(60), freshness: "fresh".into(),
+            error: None, probed_at: t }
+    }
+
+    #[test]
+    fn timeseries_per_endpoint_and_overall() {
+        let h = vec![
+            probe("bus_eta_taipei", 100, Some(200), Some(200)),
+            probe("rail_tra_station", 100, Some(500), Some(400)),
+            probe("bus_eta_taipei", 200, None, None),
+            probe("rail_tra_station", 200, Some(200), Some(100)),
+        ];
+        let lat = series_points(&h, "latency_ms.bus_eta_taipei").unwrap();
+        assert_eq!(lat, vec![(100, Some(200.0)), (200, None)]);
+        let ok = series_points(&h, "ok.rail_tra_station").unwrap();
+        assert_eq!(ok, vec![(100, Some(0.0)), (200, Some(1.0))]);
+        let avail = series_points(&h, "availability_pct").unwrap();
+        assert_eq!(avail, vec![(100, Some(50.0)), (200, Some(100.0))]);
+        let avg = series_points(&h, "avg_latency_ms").unwrap();
+        assert_eq!(avg[0], (100, Some(300.0)));
+        assert!(series_points(&h, "nope").is_none());
+        assert!(series_points(&h, "latency_ms.nope").is_none());
+        assert!(series_points(&[], "availability_pct").unwrap().is_empty());
+        assert_eq!(series_catalog().len(), 3 + ENDPOINTS.len() * 3);
+    }
+
+    #[test]
+    fn percentile_and_latency_grade() {
+        assert_eq!(percentile(&[], 95.0), None);
+        assert_eq!(percentile(&[10, 20, 30, 40], 50.0), Some(20));
+        assert_eq!(percentile(&[10, 20, 30, 40], 95.0), Some(40));
+        assert_eq!(latency_stats(vec![])["grade"], "unknown");
+        assert_eq!(latency_stats(vec![100, 300])["avg_ms"], 200);
+        assert_eq!(latency_stats(vec![5000])["grade"], "very_slow");
     }
 }

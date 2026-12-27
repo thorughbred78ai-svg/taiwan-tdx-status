@@ -32,7 +32,8 @@
 ### 功能
 - 多 endpoint 探測（公車路線/ETA、自行車站點/即時、停車即時、充電樁即時、台鐵、桃園捷運），`$top=1` 最小流量
 - 狀態分級：正常／偏慢／很慢／金鑰錯誤／配額限制／TDX 錯誤／無法判讀（無法判讀不標正常）
-- 歷史趨勢與本機樣本可用率（非官方 SLA）、CSV 匯出
+- 時間序列歷線（`/api/timeseries` 目錄＋查詢＋`.csv`，圖表 UI 可切換 27 條序列：每輪可用率/平均延遲/新鮮數＋各 endpoint 延遲/可用/資料年齡）與指標儀表板（`/api/indicators`＋UI 面板：各 endpoint 可用率、平均/p50/p95 延遲分級、最新新鮮度、配額本機計數）；皆僅來自本機探測樣本（上限 500 筆，標示樣本期間），可用率非官方 SLA、配額非官方剩餘，無樣本不假造歷史
+- 歷史 CSV 匯出
 - 配額用量監控：本機呼叫計數、每分鐘頻率、使用者自訂每日上限警示
 - 資料新鮮度檢查：依資料 UpdateTime 判讀新鮮／陳舊／無法判讀
 - 異常 Telegram 推播範例（`telegram/`）、AI Agent SKILL/API/MCP 說明
@@ -65,7 +66,8 @@ availability, latency, status grading, local quota usage and data freshness.
   EV connectors, TRA, Taoyuan Metro) with minimal `$top=1` traffic
 - Status grading: OK / slow / very slow / auth error / rate limited / TDX error /
   unknown (unknown is never shown as OK)
-- History trend, local-sample availability (not an official SLA), CSV export
+- Time-series history (`/api/timeseries` catalog + query + `.csv`; chart UI switches among 27 series: per-round availability/avg latency/fresh count plus per-endpoint latency/availability/data age) and an indicator dashboard (`/api/indicators` + UI panel: per-endpoint availability, avg/p50/p95 latency grade, latest freshness, local quota counts); all from local probe samples only (cap 500, sample period shown) — availability is not an official SLA, quota is not official remaining quota, and history is never fabricated
+- History CSV export
 - Quota monitoring: local call counts, per-minute rate, user-set daily limit alerts
 - Data freshness from upstream UpdateTime: fresh / stale / unknown
 - Telegram anomaly-push example (`telegram/`), AI Agent SKILL/API/MCP docs
