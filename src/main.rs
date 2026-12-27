@@ -63,7 +63,7 @@ fn now_epoch() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-/// Parse "2026-12-26T13:19:02+08:00" (or Z) to epoch seconds. None if unparseable.
+/// Parse "2026-12-26T13:19:02+08:00" (or Z) to epoch seconds. None if unparsable.
 fn parse_iso_epoch(s: &str) -> Option<i64> {
     let s = s.trim();
     if s.len() < 19 { return None; }
