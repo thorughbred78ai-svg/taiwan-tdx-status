@@ -1,6 +1,6 @@
 [package]
 name = "taiwan-tdx-status"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "台灣 TDX API 狀態監控平台 / Taiwan TDX API status monitor: availability, latency, quota usage and data freshness for MOTC TDX endpoints (user-supplied key, never stored in repo)"
 license = "MIT"
