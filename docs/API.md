@@ -21,3 +21,12 @@ Grades: `ok|slow|very_slow|auth_error|rate_limited|upstream_error|error|unknown`
 Freshness: `fresh|recent|stale|very_stale|unknown`. Unknown never means OK/safe.
 
 Series ids: `availability_pct`, `avg_latency_ms`, `fresh_endpoints`, and per endpoint `latency_ms.{id}`, `ok.{id}` (1/0), `data_age_secs.{id}`. All series/indicators derive only from local probe samples (cap 500, period in `sample_period`); availability is not an official SLA, quota is a local count not official remaining quota, null points mean cannot judge.
+
+## 日夜主題／六語／本機 AI（批次 B）/ Theme, six languages, local AI
+
+- Primer+Linear 日間／夜間切換（hh-theme-v1，附加 CSS/JS，不改原操作；地圖圖磚/canvas/狀態色維持原色，深色非全頁）。
+- 六語 UI（繁中/English/日本語/한국어/Français/Deutsch，`?lang=ja|ko|fr|de`）：部分翻譯，僅主要文案，未譯處維持繁中/英文並於 UI 標示。
+- 本機 AI：摘要/分類/問答/異常偵測/報告草稿，Ollama qwen 優先、信心<0.80或複雜才升級雲端（機密永不升級、無雲端金鑰 cannot_judge、高風險人工確認、負載與 90°C 溫度降載/延後、啟停閘門）。詳見 [docs/AI.md](docs/AI.md)。
+- 證據：`GET /api/evidence`，未記錄逐筆來源為 cannot_judge，不代表安全。
+- 離線行為見上方離線小節；主題/六語/AI 卡為本機附加資源，AI 推論需本機 Ollama，雲端升級需操作者自備金鑰（mode 600，勿入 repo）。
+- 截圖缺口：`docs/screenshot.png` 為改版前畫面（未含日夜切換與 AI 卡），待實機重拍，未偽造新圖。
